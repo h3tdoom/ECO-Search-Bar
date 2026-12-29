@@ -1,0 +1,41 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ECO Checker</title>
+<style>body{background:#262421;color:#e9e6e0;font:16px/1.4 system-ui,sans-serif;max-width:560px;margin:auto;padding:16px}table{width:100%;border-collapse:collapse}td,th{padding:6px;border-bottom:1px solid #4a5468;text-align:left}</style></head><body>
+<h2>ECO Checker</h2><p id="msg">Loading ECO files…</p>
+<label>If loading fails, choose ecoA.json to ecoE.json:<br><input type="file" id="files" accept=".json" multiple></label>
+<p><input type="search" id="q" placeholder="Search openings, e.g. sicilian najdorf" style="width:100%;box-sizing:border-box;font:inherit;padding:10px;border-radius:9px;border:1px solid #4a5468;background:#323949;color:inherit"></p>
+<div id="found"></div><div id="out"></div>
+<script>
+const URL_='https://raw.githubusercontent.com/JeffML/eco.json/master/';
+const MINE=['Sicilian Defense','French Defense','Ruy Lopez',"Queen's Gambit Declined","King's Indian Defense",'English Opening','Italian Game','Caro-Kann Defense',"King's Gambit",'Nimzo-Indian Defense'];
+const $=i=>document.getElementById(i);
+/* a family is the name before ":" or ","; accepted and declined gambits stay separate */
+function count(files){
+  const c=new Map();let total=0;
+  for(const f of files)for(const o of Object.values(f))if(o.name&&o.moves){total++;const n=o.name.split(/[:,]/)[0].trim();c.set(n,(c.get(n)||0)+1)}
+  return {total,list:[...c].sort((a,b)=>b[1]-a[1])};
+}
+let all=[];
+const plain=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/['’]/g,'').toLowerCase();
+function search(){
+  const words=plain($('q').value).split(/\s+/).filter(Boolean);
+  if(!words.length){$('found').innerHTML='';return}
+  if(!all.length){$('found').innerHTML='<p>The openings have not loaded yet.</p>';return}
+  const hits=all.filter(o=>words.every(w=>plain(o.name).includes(w)));
+  $('found').innerHTML=`<p>${hits.length} match(es)${hits.length>100?', showing 100. Type more to narrow it down':''}.</p>`
+    +hits.slice(0,100).map(o=>`<p><b>${esc(o.name)}</b><br>${esc(o.moves)}</p>`).join('');
+}
+$('q').oninput=search;
+const esc=s=>s.replace(/&/g,'&amp;').replace(/</g,'&lt;');
+const table=rows=>'<table><tr><th>Rank</th><th>Opening</th><th>Lines</th></tr>'+rows.map(r=>`<tr><td>${r[0]}</td><td>${esc(r[1])}</td><td>${r[2]}</td></tr>`).join('')+'</table>';
+function show(files){
+  const {total,list}=count(files);
+  all=files.flatMap(f=>Object.values(f)).filter(o=>o.name&&o.moves).sort((a,b)=>a.name.localeCompare(b.name)||a.moves.length-b.moves.length);
+  search();
+  const mine=MINE.map(n=>{const i=list.findIndex(x=>x[0]===n);return i<0?['-',n,'not found under this name']:[i+1,n,list[i][1]]});
+  $('msg').textContent=`${total} lines read from ${files.length} file(s).`;
+  $('out').innerHTML='<h3>Real top 10</h3>'+table(list.slice(0,10).map((x,i)=>[i+1,...x]))+'<h3>The 10 Claude guessed</h3>'+table(mine);
+}
+$('files').onchange=async e=>{try{show(await Promise.all([...e.target.files].map(async f=>JSON.parse(await f.text()))))}catch(err){$('msg').textContent='Could not read those files: '+err.message}};
+Promise.all([...'ABCDE'].map(async x=>{const r=await fetch(URL_+'eco'+x+'.json');if(!r.ok)throw Error(r.status);return r.json()}))
+  .then(show).catch(e=>$('msg').textContent='Could not download the files ('+e.message+'). Choose them below.');
+</script></body></html>

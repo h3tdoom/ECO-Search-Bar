@@ -1,41 +1,114 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ECO Checker</title>
-<style>body{background:#262421;color:#e9e6e0;font:16px/1.4 system-ui,sans-serif;max-width:560px;margin:auto;padding:16px}table{width:100%;border-collapse:collapse}td,th{padding:6px;border-bottom:1px solid #4a5468;text-align:left}</style></head><body>
+<style>:root{color-scheme:dark}body{background:#262421;color:#e9e6e0;font:16px/1.4 system-ui,sans-serif;max-width:560px;margin:auto;padding:14px}
+input,button,select{font:inherit;box-sizing:border-box;width:100%;padding:10px;border-radius:9px;border:1px solid #4a5468;background:#323949;color:inherit;margin:4px 0}
+.item{text-align:left}small{display:block;color:#aab3c4}.line{border-bottom:1px solid #4a5468;padding:8px 0}details{margin:6px 0}summary{padding:10px;background:#323949;border-radius:9px}</style></head><body>
 <h2>ECO Checker</h2><p id="msg">Loading ECO files…</p>
-<label>If loading fails, choose ecoA.json to ecoE.json:<br><input type="file" id="files" accept=".json" multiple></label>
-<p><input type="search" id="q" placeholder="Search openings, e.g. sicilian najdorf" style="width:100%;box-sizing:border-box;font:inherit;padding:10px;border-radius:9px;border:1px solid #4a5468;background:#323949;color:inherit"></p>
-<div id="found"></div><div id="out"></div>
+<input type="password" id="tok" placeholder="Lichess token (needed for how common)" autocomplete="off">
+<input type="search" id="q" placeholder="Search an opening or variation">
+<select id="sort"><option value="lines">Sort by number of lines</option><option value="pop">Sort by how common (checked ones first)</option></select>
+<div id="out"></div>
+<details><summary>Files not loading?</summary>Choose ecoA.json to ecoE.json: <input type="file" id="files" accept=".json" multiple></details>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
 <script>
 const URL_='https://raw.githubusercontent.com/JeffML/eco.json/master/';
-const MINE=['Sicilian Defense','French Defense','Ruy Lopez',"Queen's Gambit Declined","King's Indian Defense",'English Opening','Italian Game','Caro-Kann Defense',"King's Gambit",'Nimzo-Indian Defense'];
 const $=i=>document.getElementById(i);
-/* a family is the name before ":" or ","; accepted and declined gambits stay separate */
-function count(files){
-  const c=new Map();let total=0;
-  for(const f of files)for(const o of Object.values(f))if(o.name&&o.moves){total++;const n=o.name.split(/[:,]/)[0].trim();c.set(n,(c.get(n)||0)+1)}
-  return {total,list:[...c].sort((a,b)=>b[1]-a[1])};
-}
-let all=[];
+const esc=s=>s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
 const plain=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/['’]/g,'').toLowerCase();
-function search(){
-  const words=plain($('q').value).split(/\s+/).filter(Boolean);
-  if(!words.length){$('found').innerHTML='';return}
-  if(!all.length){$('found').innerHTML='<p>The openings have not loaded yet.</p>';return}
-  const hits=all.filter(o=>words.every(w=>plain(o.name).includes(w)));
-  $('found').innerHTML=`<p>${hits.length} match(es)${hits.length>100?', showing 100. Type more to narrow it down':''}.</p>`
-    +hits.slice(0,100).map(o=>`<p><b>${esc(o.name)}</b><br>${esc(o.moves)}</p>`).join('');
+const store={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
+let families=new Map(),open=null,openVar=new Set();
+/* opening = name before ":"; variation = first part after it */
+function build(files){
+  families=new Map();let total=0;
+  for(const f of files)for(const o of Object.values(f)){
+    if(!o.name||!o.moves)continue;total++;
+    const [head,...rest]=o.name.split(':'),family=head.split(',')[0].trim();
+    const variant=(rest.join(':')||head.split(',').slice(1).join(',')).split(',')[0].trim()||'Main lines';
+    const line={name:o.name,moves:o.moves,n:o.moves.replace(/\d+\.+/g,' ').trim().split(/\s+/).length};
+    if(!families.has(family))families.set(family,{name:family,lines:[],vars:new Map()});
+    const F=families.get(family);F.lines.push(line);
+    if(!F.vars.has(variant))F.vars.set(variant,{name:variant,lines:[]});F.vars.get(variant).lines.push(line);
+  }
+  const short=a=>a.sort((x,y)=>x.n-y.n||x.name.localeCompare(y.name));
+  for(const F of families.values()){short(F.lines);for(const v of F.vars.values())short(v.lines)}
+  $('msg').textContent=`${families.size} openings, ${total} lines.`;render();
 }
-$('q').oninput=search;
-const esc=s=>s.replace(/&/g,'&amp;').replace(/</g,'&lt;');
-const table=rows=>'<table><tr><th>Rank</th><th>Opening</th><th>Lines</th></tr>'+rows.map(r=>`<tr><td>${r[0]}</td><td>${esc(r[1])}</td><td>${r[2]}</td></tr>`).join('')+'</table>';
-function show(files){
-  const {total,list}=count(files);
-  all=files.flatMap(f=>Object.values(f)).filter(o=>o.name&&o.moves).sort((a,b)=>a.name.localeCompare(b.name)||a.moves.length-b.moves.length);
-  search();
-  const mine=MINE.map(n=>{const i=list.findIndex(x=>x[0]===n);return i<0?['-',n,'not found under this name']:[i+1,n,list[i][1]]});
-  $('msg').textContent=`${total} lines read from ${files.length} file(s).`;
-  $('out').innerHTML='<h3>Real top 10</h3>'+table(list.slice(0,10).map((x,i)=>[i+1,...x]))+'<h3>The 10 Claude guessed</h3>'+table(mine);
+/* how common: share of Lichess games that reach the position */
+const counts=new Map();let queue=[],working=false,startTotal=+store.get('n:start')||0,problem='';
+function fenOf(moves){
+  const g=new Chess();
+  for(const s of moves.replace(/\d+\.+/g,' ').trim().split(/\s+/))if(!g.move(s,{sloppy:true}))return null;
+  return g.fen();
 }
-$('files').onchange=async e=>{try{show(await Promise.all([...e.target.files].map(async f=>JSON.parse(await f.text()))))}catch(err){$('msg').textContent='Could not read those files: '+err.message}};
+const START='rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+const known=m=>{if(!counts.has(m)){const c=store.get('n:'+m);if(c!==null)counts.set(m,+c)}return counts.get(m)};
+const share=m=>known(m)===undefined||!startTotal?null:known(m)/startTotal;
+const pct=x=>x===0?'0%':x<.0001?'under 0.01%':(x*100).toFixed(x<.01?2:1)+'%';
+const band=x=>x>=.05?'Very common':x>=.01?'Common':x>=.001?'Uncommon':x>=.0001?'Rare':'Very rare';
+const label=m=>{const x=share(m);return x===null?'how common: not checked yet':`${band(x)}: ${pct(x)} of all games`};
+async function games(fen,token){
+  const get=()=>fetch('https://explorer.lichess.org/lichess?moves=0&topGames=0&recentGames=0&speeds=blitz,rapid,classical&ratings=1600,1800,2000,2200,2500&fen='+encodeURIComponent(fen),{headers:{Authorization:'Bearer '+token}});
+  let r=await get();
+  if(r.status===429){$('msg').textContent='Lichess asked us to slow down. Waiting 1 minute.';await new Promise(ok=>setTimeout(ok,61000));r=await get()}
+  if(!r.ok)throw Error(r.status===401?'Lichess rejected the token.':'Lichess refused the request ('+r.status+').');
+  const d=await r.json();return d.white+d.draws+d.black;
+}
+async function work(){
+  if(working)return;
+  const token=$('tok').value.replace(/^\s*Bearer\s+|\s/gi,'');
+  if(!token||!queue.length)return;
+  working=true;problem='';
+  try{
+    if(!startTotal){startTotal=await games(START,token);store.set('n:start',startTotal)}
+    let done=0;
+    while(queue.length){
+      const m=queue.shift();if(known(m)!==undefined)continue;
+      const fen=fenOf(m);if(!fen)continue;
+      const n=await games(fen,token);counts.set(m,n);store.set('n:'+m,n);
+      $('msg').textContent=`Checking how common: ${queue.length} left`;
+      if(++done%8===0)render(true);
+      await new Promise(ok=>setTimeout(ok,600));
+    }
+    $('msg').textContent='';
+  }catch(e){problem=e.message;queue=[];$('msg').textContent=problem}
+  working=false;render(true);
+}
+const order=list=>$('sort').value==='pop'?list.sort((a,b)=>(share(b.lines[0].moves)??-1)-(share(a.lines[0].moves)??-1)):list.sort((a,b)=>b.lines.length-a.lines.length);
+const words=()=>plain($('q').value).split(/\s+/).filter(Boolean);
+const match=(text,w)=>w.every(x=>plain(text).includes(x));
+/* quiet = redraw with new numbers without queueing again */
+function render(quiet){
+  const w=words(),want=[];let h='';
+  const F=open&&families.get(open);
+  if(!F){
+    const list=order([...families.values()].filter(f=>!w.length||match(f.name,w)||f.lines.some(l=>match(l.name,w))));
+    for(const f of list){want.push(f.lines[0].moves);
+      h+=`<button class="item" data-open="${esc(f.name)}">${esc(f.name)}<small>${f.lines.length} lines · ${label(f.lines[0].moves)}</small></button>`}
+    if(!list.length&&families.size)h='<p>No openings match.</p>';
+  }else{
+    const whole=share(F.lines[0].moves);
+    h=`<button data-back="1">Back to all openings</button><h3>${esc(F.name)}</h3><p>${F.lines.length} lines · ${label(F.lines[0].moves)}</p>`;
+    want.push(F.lines[0].moves);
+    for(const v of order([...F.vars.values()])){
+      const lines=v.lines.filter(l=>!w.length||match(l.name,w));if(!lines.length)continue;
+      const x=share(v.lines[0].moves),isOpen=openVar.has(v.name);want.push(v.lines[0].moves);
+      h+=`<button class="item" data-var="${esc(v.name)}">${isOpen?'▾':'▸'} ${esc(v.name)}<small>${v.lines.length} lines · ${label(v.lines[0].moves)}${x!==null&&whole?` · ${pct(Math.min(1,x/whole))} of this opening`:''}</small></button>`;
+      if(isOpen)for(const l of lines){want.push(l.moves);h+=`<div class="line">${esc(l.name)}<small>${esc(l.moves)}</small><small>${label(l.moves)}</small></div>`}
+    }
+  }
+  $('out').innerHTML=h;
+  if(!quiet){queue=[...new Set(want)].filter(m=>known(m)===undefined);
+    if(queue.length&&!$('tok').value)$('msg').textContent='Add your Lichess token to see how common each one is.';work()}
+}
+$('out').onclick=e=>{
+  const b=e.target.closest('button');if(!b)return;
+  if(b.dataset.open){open=b.dataset.open;openVar=new Set();$('q').value='';render();scrollTo(0,0)}
+  else if(b.dataset.back){open=null;$('q').value='';render()}
+  else if(b.dataset.var){const n=b.dataset.var;openVar.has(n)?openVar.delete(n):openVar.add(n);render()}
+};
+$('q').oninput=()=>render();$('sort').onchange=()=>render();
+$('tok').value=store.get('tok')||'';
+$('tok').onchange=()=>{store.set('tok',$('tok').value.trim());render()};
+$('files').onchange=async e=>{try{build(await Promise.all([...e.target.files].map(async f=>JSON.parse(await f.text()))))}catch(err){$('msg').textContent='Could not read those files: '+err.message}};
 Promise.all([...'ABCDE'].map(async x=>{const r=await fetch(URL_+'eco'+x+'.json');if(!r.ok)throw Error(r.status);return r.json()}))
-  .then(show).catch(e=>$('msg').textContent='Could not download the files ('+e.message+'). Choose them below.');
+  .then(build).catch(e=>$('msg').textContent='Could not download the files ('+e.message+').');
 </script></body></html>

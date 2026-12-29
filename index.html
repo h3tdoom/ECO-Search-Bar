@@ -56,10 +56,27 @@ const known=m=>{if(!counts.has(m)){const c=store.get('n:'+m);if(c!==null)counts.
 const plies=m=>m.replace(/\d+\.+/g,' ').trim().split(/\s+/).join(' ')+' ';
 const pct=x=>x===0?'0%':x<.001?'under 0.1%':(x*100).toFixed(x<.01?2:1)+'%';
 const band=x=>x>=.25?'Very common':x>=.1?'Common':x>=.02?'Uncommon':'Rare';
+/* the variation's structure: its own named line if most lines start with it, otherwise the moves most lines share */
+function structure(lines){
+  const all=lines.map(l=>plies(l.moves)),cover=p=>all.filter(x=>x.startsWith(p)).length,need=all.length*.6;
+  const own=lines.filter(l=>!l.name.split(':').slice(1).join(':').includes(',')).map(l=>plies(l.moves)).sort((a,b)=>cover(b)-cover(a)||a.length-b.length)[0];
+  if(own&&cover(own)>=need)return own.trim();
+  let base='';
+  for(;;){
+    const next=new Map();
+    for(const x of all)if(x.startsWith(base)&&x.length>base.length){const m=x.slice(base.length).split(' ')[0];next.set(m,(next.get(m)||0)+1)}
+    const top=[...next].sort((a,b)=>b[1]-a[1])[0];
+    if(!top||top[1]<need)return base.trim();
+    base+=top[0]+' ';
+  }
+}
+const numbered=m=>m.split(' ').map((x,i)=>(i%2?'':i/2+1+'. ')+x).join(' ');
 /* how often games that reached the variation's starting moves go on to play this line */
 function label(line,base,name){
-  if(line.moves===base)return 'Starting position of '+name;
-  if(!plies(line.moves).startsWith(plies(base)))return 'Different move order, not compared';
+  const mine=plies(line.moves),start=plies(base);
+  if(mine===start)return 'Starting position of '+name;
+  if(start.startsWith(mine))return 'Part of the starting moves';
+  if(!mine.startsWith(start))return 'Does not pass through the starting moves, not compared';
   const a=known(line.moves),b=known(base);
   if(a===undefined||b===undefined)return 'Popularity not checked yet';
   if(!b)return 'No games to compare';
@@ -107,8 +124,9 @@ function render(quiet){
     h=`<button data-back="1">Back to all openings</button><h3>${esc(F.name)}</h3><p>${F.lines.length} lines</p>`;
     for(const v of order([...F.vars.values()])){
       const lines=v.lines.filter(l=>!w.length||match(l.name,w));if(!lines.length)continue;
-      const isOpen=openVar.has(v.name),base=v.lines[0].moves;
+      const isOpen=openVar.has(v.name),base=structure(v.lines);
       h+=`<button class="item" data-var="${esc(v.name)}">${isOpen?'▾':'▸'} ${esc(v.name)}<small>${v.lines.length} lines</small></button>`;
+      if(isOpen&&base)h+=`<div class="line"><small>Compared from: ${esc(numbered(base))}</small></div>`;
       if(isOpen)for(const l of lines){want.push(base,l.moves);h+=`<div class="line">${esc(l.name)}<small>${esc(l.moves)}</small><small>${esc(label(l,base,v.name==='Main lines'?F.name:v.name))}</small></div>`}
     }
   }

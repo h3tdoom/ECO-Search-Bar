@@ -56,28 +56,32 @@ const known=m=>{if(!counts.has(m)){const c=store.get('n:'+m);if(c!==null)counts.
 const plies=m=>m.replace(/\d+\.+/g,' ').trim().split(/\s+/).join(' ')+' ';
 const pct=x=>x===0?'0%':x<.001?'under 0.1%':(x*100).toFixed(x<.01?2:1)+'%';
 const band=x=>x>=.25?'Very common':x>=.1?'Common':x>=.02?'Uncommon':'Rare';
-/* the variation's structure: its own named line if most lines start with it, otherwise the moves most lines share */
-function structure(lines){
-  const all=lines.map(l=>plies(l.moves)),cover=p=>all.filter(x=>x.startsWith(p)).length,need=all.length*.6;
-  const own=lines.filter(l=>!l.name.split(':').slice(1).join(':').includes(',')).map(l=>plies(l.moves)).sort((a,b)=>cover(b)-cover(a)||a.length-b.length)[0];
-  if(own&&cover(own)>=need)return own.trim();
-  let base='';
-  for(;;){
-    const next=new Map();
-    for(const x of all)if(x.startsWith(base)&&x.length>base.length){const m=x.slice(base.length).split(' ')[0];next.set(m,(next.get(m)||0)+1)}
-    const top=[...next].sort((a,b)=>b[1]-a[1])[0];
-    if(!top||top[1]<need)return base.trim();
-    base+=top[0]+' ';
+/* positions, not move order, so lines that transpose still match */
+const paths=new Map();
+function path(moves){
+  if(!paths.has(moves)){
+    const g=new Chess(),out=[];
+    for(const san of plies(moves).trim().split(' ')){if(!g.move(san,{sloppy:true}))break;out.push(g.fen().split(' ').slice(0,4).join(' '))}
+    paths.set(moves,out);
   }
+  return paths.get(moves);
+}
+/* the variation's structure: the deepest position that at least 90% of its lines pass through */
+function structure(lines){
+  const seen=new Map();
+  for(const l of lines)path(l.moves).forEach((pos,i)=>{const x=seen.get(pos)||{pos,n:0,ply:i+1,moves:plies(l.moves).split(' ').slice(0,i+1).join(' ')};x.n++;seen.set(pos,x)});
+  let best=null;
+  for(const x of seen.values())if(x.n>=lines.length*.9&&(!best||x.ply>best.ply))best=x;
+  return best;
 }
 const numbered=m=>m.split(' ').map((x,i)=>(i%2?'':i/2+1+'. ')+x).join(' ');
 /* how often games that reached the variation's starting moves go on to play this line */
 function label(line,base,name){
-  const mine=plies(line.moves),start=plies(base);
-  if(mine===start)return 'Starting position of '+name;
-  if(start.startsWith(mine))return 'Part of the starting moves';
-  if(!mine.startsWith(start))return 'Does not pass through the starting moves, not compared';
-  const a=known(line.moves),b=known(base);
+  if(!base)return 'These lines share no common start';
+  const mine=path(line.moves),at=mine.indexOf(base.pos);
+  if(at>=0&&at===mine.length-1)return 'Starting position of '+name;
+  if(at<0)return path(base.moves).includes(mine[mine.length-1])?'Part of the starting moves':'Never reaches the starting position, not compared';
+  const a=known(line.moves),b=known(base.moves);
   if(a===undefined||b===undefined)return 'Popularity not checked yet';
   if(!b)return 'No games to compare';
   const x=Math.min(1,a/b);return `${band(x)}: ${pct(x)} of ${name} games`;
@@ -126,8 +130,8 @@ function render(quiet){
       const lines=v.lines.filter(l=>!w.length||match(l.name,w));if(!lines.length)continue;
       const isOpen=openVar.has(v.name),base=structure(v.lines);
       h+=`<button class="item" data-var="${esc(v.name)}">${isOpen?'▾':'▸'} ${esc(v.name)}<small>${v.lines.length} lines</small></button>`;
-      if(isOpen&&base)h+=`<div class="line"><small>Compared from: ${esc(numbered(base))}</small></div>`;
-      if(isOpen)for(const l of lines){want.push(base,l.moves);h+=`<div class="line">${esc(l.name)}<small>${esc(l.moves)}</small><small>${esc(label(l,base,v.name==='Main lines'?F.name:v.name))}</small></div>`}
+      if(isOpen&&base)h+=`<div class="line"><small>Compared from: ${esc(numbered(base.moves))}</small></div>`;
+      if(isOpen)for(const l of lines){want.push(...(base?[base.moves]:[]),l.moves);h+=`<div class="line">${esc(l.name)}<small>${esc(l.moves)}</small><small>${esc(label(l,base,v.name==='Main lines'?F.name:v.name))}</small></div>`}
     }
   }
   $('out').innerHTML=h;

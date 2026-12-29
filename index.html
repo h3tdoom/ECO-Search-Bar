@@ -3,9 +3,8 @@
 input,button,select{font:inherit;box-sizing:border-box;width:100%;padding:10px;border-radius:9px;border:1px solid #4a5468;background:#323949;color:inherit;margin:4px 0}
 .item{text-align:left}small{display:block;color:#aab3c4}.line{border-bottom:1px solid #4a5468;padding:8px 0}details{margin:6px 0}summary{padding:10px;background:#323949;border-radius:9px}</style></head><body>
 <h2>ECO Checker</h2><p id="msg">Loading ECO files…</p>
-<input type="password" id="tok" placeholder="Lichess token (needed for how common)" autocomplete="off">
+<input type="password" id="tok" placeholder="Lichess token (needed for line popularity)" autocomplete="off">
 <input type="search" id="q" placeholder="Search an opening or variation">
-<select id="sort"><option value="lines">Sort by number of lines</option><option value="pop">Sort by how common (checked ones first)</option></select>
 <div id="out"></div>
 <details><summary>Files not loading?</summary>Choose ecoA.json to ecoE.json: <input type="file" id="files" accept=".json" multiple></details>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
@@ -20,35 +19,52 @@ let families=new Map(),open=null,openVar=new Set();
 const SAME=[[/^(spanish|ruy lopez)( game| opening)?$/,'Ruy Lopez'],[/^(petrov|petroff|petrovs|russian)( defen[cs]e| game)?$/,'Petrov Defense'],
   [/^(scandinavian|center counter)( defen[cs]e)?$/,'Scandinavian Defense'],[/^(italian|giuoco piano)( game| opening)?$/,'Italian Game']];
 const sameAs=n=>{const k=plain(n),hit=SAME.find(x=>x[0].test(k));return hit?hit[1]:n.replace(/Defence/g,'Defense').replace(/’/g,"'")};
+/* "French", "French Defense" and "French Defence" share one key */
+const keyOf=n=>plain(n).replace(/[^a-z0-9]+/g,' ').trim().replace(/( (defense|defence|opening|game))+$/,'');
 /* opening = name before ":"; variation = first part after it */
 function build(files){
   families=new Map();let total=0;
   for(const f of files)for(const o of Object.values(f)){
     if(!o.name||!o.moves)continue;total++;
-    const [head,...rest]=o.name.split(':'),family=sameAs(head.split(',')[0].trim());
+    const [head,...rest]=o.name.split(':'),raw=head.split(',')[0].trim();
+    /* Accepted and Declined gambits are one opening; the word moves to the variation */
+    const gambit=/^(queen['’]?s|king['’]?s) gambit\b\s*(.*)$/i.exec(raw),extra0=gambit?gambit[2]:'';
+    let extra=extra0;
+    /* every Caro-Kann name is one opening; any extra words move to the variation */
+    const caro=/^caro.?kann\b(\s+(defen[cs]e|opening))?\s*(.*)$/i.exec(raw);
+    if(caro)extra=caro[3];
+    const family=caro?'Caro-Kann Defense':gambit?(/^q/i.test(raw)?"Queen's Gambit":"King's Gambit"):sameAs(raw),id=keyOf(family);
     const variant=(rest.join(':')||head.split(',').slice(1).join(',')).split(',')[0].trim()||'Main lines';
+    const label2=extra?(variant==='Main lines'?extra:extra+': '+variant):variant;
     const line={name:o.name,moves:o.moves,n:o.moves.replace(/\d+\.+/g,' ').trim().split(/\s+/).length};
-    if(!families.has(family))families.set(family,{name:family,lines:[],vars:new Map()});
-    const F=families.get(family);F.lines.push(line);
-    if(!F.vars.has(variant))F.vars.set(variant,{name:variant,lines:[]});F.vars.get(variant).lines.push(line);
+    if(!families.has(id))families.set(id,{id,name:family,lines:[],vars:new Map()});
+    const F=families.get(id);F.lines.push(line);if(family.length>F.name.length)F.name=family;
+    if(!F.vars.has(label2))F.vars.set(label2,{name:label2,lines:[]});F.vars.get(label2).lines.push(line);
   }
   const short=a=>a.sort((x,y)=>x.n-y.n||x.name.localeCompare(y.name));
   for(const F of families.values()){short(F.lines);for(const v of F.vars.values())short(v.lines)}
   $('msg').textContent=`${families.size} openings, ${total} lines.`;render();
 }
 /* how common: share of Lichess games that reach the position */
-const counts=new Map();let queue=[],working=false,startTotal=+store.get('n:start')||0,problem='';
+const counts=new Map();let queue=[],working=false,problem='';
 function fenOf(moves){
   const g=new Chess();
   for(const s of moves.replace(/\d+\.+/g,' ').trim().split(/\s+/))if(!g.move(s,{sloppy:true}))return null;
   return g.fen();
 }
-const START='rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 const known=m=>{if(!counts.has(m)){const c=store.get('n:'+m);if(c!==null)counts.set(m,+c)}return counts.get(m)};
-const share=m=>known(m)===undefined||!startTotal?null:known(m)/startTotal;
-const pct=x=>x===0?'0%':x<.0001?'under 0.01%':(x*100).toFixed(x<.01?2:1)+'%';
-const band=x=>x>=.05?'Very common':x>=.01?'Common':x>=.001?'Uncommon':x>=.0001?'Rare':'Very rare';
-const label=m=>{const x=share(m);return x===null?'how common: not checked yet':`${band(x)}: ${pct(x)} of all games`};
+const plies=m=>m.replace(/\d+\.+/g,' ').trim().split(/\s+/).join(' ')+' ';
+const pct=x=>x===0?'0%':x<.001?'under 0.1%':(x*100).toFixed(x<.01?2:1)+'%';
+const band=x=>x>=.25?'Very common':x>=.1?'Common':x>=.02?'Uncommon':'Rare';
+/* how often games that reached the variation's starting moves go on to play this line */
+function label(line,base,name){
+  if(line.moves===base)return 'Starting position of '+name;
+  if(!plies(line.moves).startsWith(plies(base)))return 'Different move order, not compared';
+  const a=known(line.moves),b=known(base);
+  if(a===undefined||b===undefined)return 'Popularity not checked yet';
+  if(!b)return 'No games to compare';
+  const x=Math.min(1,a/b);return `${band(x)}: ${pct(x)} of ${name} games`;
+}
 async function games(fen,token){
   const get=()=>fetch('https://explorer.lichess.org/lichess?moves=0&topGames=0&recentGames=0&speeds=blitz,rapid,classical&ratings=1600,1800,2000,2200,2500&fen='+encodeURIComponent(fen),{headers:{Authorization:'Bearer '+token}});
   let r=await get();
@@ -62,13 +78,12 @@ async function work(){
   if(!token||!queue.length)return;
   working=true;problem='';
   try{
-    if(!startTotal){startTotal=await games(START,token);store.set('n:start',startTotal)}
     let done=0;
     while(queue.length){
       const m=queue.shift();if(known(m)!==undefined)continue;
       const fen=fenOf(m);if(!fen)continue;
       const n=await games(fen,token);counts.set(m,n);store.set('n:'+m,n);
-      $('msg').textContent=`Checking how common: ${queue.length} left`;
+      $('msg').textContent=`Checking popularity: ${queue.length} left`;
       if(++done%8===0)render(true);
       await new Promise(ok=>setTimeout(ok,600));
     }
@@ -76,7 +91,7 @@ async function work(){
   }catch(e){problem=e.message;queue=[];$('msg').textContent=problem}
   working=false;render(true);
 }
-const order=list=>$('sort').value==='pop'?list.sort((a,b)=>(share(b.lines[0].moves)??-1)-(share(a.lines[0].moves)??-1)):list.sort((a,b)=>b.lines.length-a.lines.length);
+const order=list=>list.sort((a,b)=>b.lines.length-a.lines.length);
 const words=()=>plain($('q').value).split(/\s+/).filter(Boolean);
 const match=(text,w)=>w.every(x=>plain(text).includes(x));
 /* quiet = redraw with new numbers without queueing again */
@@ -85,23 +100,21 @@ function render(quiet){
   const F=open&&families.get(open);
   if(!F){
     const list=order([...families.values()].filter(f=>!w.length||match(f.name+(f.name==='Ruy Lopez'?' Spanish':''),w)||f.lines.some(l=>match(l.name,w))));
-    for(const f of list){want.push(f.lines[0].moves);
-      h+=`<button class="item" data-open="${esc(f.name)}">${esc(f.name)}<small>${f.lines.length} lines · ${label(f.lines[0].moves)}</small></button>`}
+    for(const f of list){
+      h+=`<button class="item" data-open="${esc(f.id)}">${esc(f.name)}<small>${f.lines.length} lines</small></button>`}
     if(!list.length&&families.size)h='<p>No openings match.</p>';
   }else{
-    const whole=share(F.lines[0].moves);
-    h=`<button data-back="1">Back to all openings</button><h3>${esc(F.name)}</h3><p>${F.lines.length} lines · ${label(F.lines[0].moves)}</p>`;
-    want.push(F.lines[0].moves);
+    h=`<button data-back="1">Back to all openings</button><h3>${esc(F.name)}</h3><p>${F.lines.length} lines</p>`;
     for(const v of order([...F.vars.values()])){
       const lines=v.lines.filter(l=>!w.length||match(l.name,w));if(!lines.length)continue;
-      const x=share(v.lines[0].moves),isOpen=openVar.has(v.name);want.push(v.lines[0].moves);
-      h+=`<button class="item" data-var="${esc(v.name)}">${isOpen?'▾':'▸'} ${esc(v.name)}<small>${v.lines.length} lines · ${label(v.lines[0].moves)}${x!==null&&whole?` · ${pct(Math.min(1,x/whole))} of this opening`:''}</small></button>`;
-      if(isOpen)for(const l of lines){want.push(l.moves);h+=`<div class="line">${esc(l.name)}<small>${esc(l.moves)}</small><small>${label(l.moves)}</small></div>`}
+      const isOpen=openVar.has(v.name),base=v.lines[0].moves;
+      h+=`<button class="item" data-var="${esc(v.name)}">${isOpen?'▾':'▸'} ${esc(v.name)}<small>${v.lines.length} lines</small></button>`;
+      if(isOpen)for(const l of lines){want.push(base,l.moves);h+=`<div class="line">${esc(l.name)}<small>${esc(l.moves)}</small><small>${esc(label(l,base,v.name==='Main lines'?F.name:v.name))}</small></div>`}
     }
   }
   $('out').innerHTML=h;
   if(!quiet){queue=[...new Set(want)].filter(m=>known(m)===undefined);
-    if(queue.length&&!$('tok').value)$('msg').textContent='Add your Lichess token to see how common each one is.';work()}
+    if(queue.length&&!$('tok').value)$('msg').textContent='Add your Lichess token to see how popular each line is.';work()}
 }
 $('out').onclick=e=>{
   const b=e.target.closest('button');if(!b)return;
@@ -109,7 +122,7 @@ $('out').onclick=e=>{
   else if(b.dataset.back){open=null;$('q').value='';render()}
   else if(b.dataset.var){const n=b.dataset.var;openVar.has(n)?openVar.delete(n):openVar.add(n);render()}
 };
-$('q').oninput=()=>render();$('sort').onchange=()=>render();
+$('q').oninput=()=>render();
 $('tok').value=store.get('tok')||'';
 $('tok').onchange=()=>{store.set('tok',$('tok').value.trim());render()};
 $('files').onchange=async e=>{try{build(await Promise.all([...e.target.files].map(async f=>JSON.parse(await f.text()))))}catch(err){$('msg').textContent='Could not read those files: '+err.message}};

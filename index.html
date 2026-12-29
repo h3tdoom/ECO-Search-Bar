@@ -16,12 +16,16 @@ const esc=s=>s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;')
 const plain=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/['’]/g,'').toLowerCase();
 const store={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
 let families=new Map(),open=null,openVar=new Set();
+/* one opening under several names */
+const SAME=[[/^(spanish|ruy lopez)( game| opening)?$/,'Ruy Lopez'],[/^(petrov|petroff|petrovs|russian)( defen[cs]e| game)?$/,'Petrov Defense'],
+  [/^(scandinavian|center counter)( defen[cs]e)?$/,'Scandinavian Defense'],[/^(italian|giuoco piano)( game| opening)?$/,'Italian Game']];
+const sameAs=n=>{const k=plain(n),hit=SAME.find(x=>x[0].test(k));return hit?hit[1]:n.replace(/Defence/g,'Defense').replace(/’/g,"'")};
 /* opening = name before ":"; variation = first part after it */
 function build(files){
   families=new Map();let total=0;
   for(const f of files)for(const o of Object.values(f)){
     if(!o.name||!o.moves)continue;total++;
-    const [head,...rest]=o.name.split(':'),family=head.split(',')[0].trim();
+    const [head,...rest]=o.name.split(':'),family=sameAs(head.split(',')[0].trim());
     const variant=(rest.join(':')||head.split(',').slice(1).join(',')).split(',')[0].trim()||'Main lines';
     const line={name:o.name,moves:o.moves,n:o.moves.replace(/\d+\.+/g,' ').trim().split(/\s+/).length};
     if(!families.has(family))families.set(family,{name:family,lines:[],vars:new Map()});
@@ -80,7 +84,7 @@ function render(quiet){
   const w=words(),want=[];let h='';
   const F=open&&families.get(open);
   if(!F){
-    const list=order([...families.values()].filter(f=>!w.length||match(f.name,w)||f.lines.some(l=>match(l.name,w))));
+    const list=order([...families.values()].filter(f=>!w.length||match(f.name+(f.name==='Ruy Lopez'?' Spanish':''),w)||f.lines.some(l=>match(l.name,w))));
     for(const f of list){want.push(f.lines[0].moves);
       h+=`<button class="item" data-open="${esc(f.name)}">${esc(f.name)}<small>${f.lines.length} lines · ${label(f.lines[0].moves)}</small></button>`}
     if(!list.length&&families.size)h='<p>No openings match.</p>';

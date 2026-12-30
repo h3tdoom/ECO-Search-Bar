@@ -1,0 +1,43 @@
+name: Build opening book
+on:
+  workflow_dispatch:
+    inputs:
+      month:
+        description: Month (YYYY-MM)
+        default: "2026-11"
+      games:
+        description: Games to count
+        default: "200000"
+      min_elo:
+        description: Lowest rating
+        default: "1600"
+      max_elo:
+        description: Highest rating
+        default: "2200"
+permissions:
+  contents: write
+  pages: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install chess
+      - name: Count the moves
+        env:
+          MONTH: ${{ inputs.month }}
+          GAMES: ${{ inputs.games }}
+          MIN_ELO: ${{ inputs.min_elo }}
+          MAX_ELO: ${{ inputs.max_elo }}
+        run: curl -sfL "https://database.lichess.org/standard/lichess_db_standard_rated_${MONTH}.pgn.zst" | zstdcat | python build_book.py
+      - name: Save the book
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add book.json
+          git commit -m "Update opening book"
+          git push
+          gh api -X POST "repos/$GITHUB_REPOSITORY/pages/builds" || true

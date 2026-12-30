@@ -46,7 +46,7 @@ textarea{height:55dvh;padding:10px;margin-bottom:10px;font-size:13px}
 <p id="status" role="status"></p>
 <div class="g"><button id="view">View PGN</button><button id="copy">Copy</button><button id="save">Download</button></div>
 </main>
-<dialog id="settings"><form method="dialog"><h2>Settings</h2><div class="f"><label>Opponent moves from<select id="src"><option value="lichess">Lichess</option><option value="sf">Stockfish</option></select></label><label>My replies<select id="reply"><option value="sf">Stockfish best</option><option value="db">Best score</option><option value="pop">Most played</option></select></label><label>Answers per variation<input id="na" type="number" value="3" min="1" max="6"></label><label>Opponent variations<input id="nv" type="number" value="5" min="1" max="30"></label><label>Lines per variation<input id="nl" type="number" value="5" min="1" max="20"></label><label>Line length (moves)<input id="len" type="number" value="12" min="4" max="30"></label><label>Stockfish ms per move<input id="ms" type="number" value="500" step="100"></label></div>
+<dialog id="settings"><form method="dialog"><h2>Settings</h2><div class="f"><label>Opponent moves from<select id="src"><option value="lichess">Lichess</option><option value="sf">Stockfish</option></select></label><label>My replies<select id="reply"><option value="sf">Stockfish best</option><option value="db">Best score</option><option value="pop">Most played</option></select></label><label>Answers per variation<input id="na" type="number" value="3" min="1" max="6"></label><label>Opponent variations<input id="nv" type="number" value="5" min="1" max="30"></label><label>Lines per variation<input id="nl" type="number" value="5" min="1" max="20"></label><label>Line length (moves)<input id="len" type="number" value="12" min="4" max="30"></label><label>Stockfish ms per move<input id="ms" type="number" value="1500" step="100"></label></div>
 <button>Done</button></form></dialog>
 <dialog id="pgnbox"><form method="dialog"><h2>PGN</h2><textarea id="out" readonly placeholder="Build a masterclass to see your PGN here"></textarea><button>Close</button></form></dialog>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
@@ -101,8 +101,18 @@ function label(){
   $('name').textContent=o?`ECO ${o.eco}: ${o.name}`:'No named opening for these moves.'}
 const sans=s=>s.replace(/\d+\.+/g,' ').trim().split(/\s+/);
 let sf;
+const evals={};let pause=0;
+async function cloud(fen){
+  if(Date.now()<pause)return null;
+  try{let r=await fetch('https://lichess.org/api/cloud-eval?fen='+encodeURIComponent(fen));
+    if(r.status==429)pause=Date.now()+60000;if(!r.ok)return null;
+    let d=await r.json();if(d.depth<20)return null;let u=d.pvs[0].moves.split(' ')[0],p=new Chess(fen).get(u.slice(0,2));
+    if(p&&p.type=='k')u={e1h1:'e1g1',e1a1:'e1c1',e8h8:'e8g8',e8a8:'e8c8'}[u]||u;
+    return[{uci:u,share:1}]}catch(e){return null}}
 async function engine(fen,n){
-  try{return await ask(fen,n)}catch(e){sf.terminate();sf=null;return ask(fen,n)}}
+  const id=fen+n+$('ms').value;if(evals[id])return evals[id];
+  if(n==1){const hit=await cloud(fen);if(hit)return evals[id]=hit}
+  try{return evals[id]=await ask(fen,n)}catch(e){if(sf)sf.terminate();sf=null;return evals[id]=await ask(fen,n)}}
 function ask(fen,n){
   if(!sf){let js=`importScripts('https://cdnjs.cloudflare.com/ajax/libs/stockfish.js/10.0.2/stockfish.js')`;
     sf=new Worker(URL.createObjectURL(new Blob([js],{type:'text/javascript'})))}

@@ -46,7 +46,7 @@ textarea{height:55dvh;padding:10px;margin-bottom:10px;font-size:13px}
 <p id="status" role="status"></p>
 <div class="g"><button id="view">View PGN</button><button id="copy">Copy</button><button id="save">Download</button></div>
 </main>
-<dialog id="settings"><form method="dialog"><h2>Settings</h2><div class="f"><label>Opponent moves from<select id="src"><option value="lichess">Lichess</option><option value="masters">Masters</option><option value="sf">Stockfish</option></select></label><label>My replies<select id="reply"><option value="sf">Stockfish best</option><option value="db">Top database move</option></select></label><label>Variations<input id="nv" type="number" value="5" min="1" max="30"></label><label>Lines per variation<input id="nl" type="number" value="5" min="1" max="20"></label><label>Line length (moves)<input id="len" type="number" value="12" min="4" max="30"></label><label>Stockfish ms per move<input id="ms" type="number" value="500" step="100"></label><label>Lichess ratings<input id="rat" value="1600,1800,2000,2200"></label><label>Lichess token<input id="tok" type="password" autocomplete="off"></label></div>
+<dialog id="settings"><form method="dialog"><h2>Settings</h2><div class="f"><label>Opponent moves from<select id="src"><option value="lichess">Lichess</option><option value="masters">Masters</option><option value="sf">Stockfish</option></select></label><label>My replies<select id="reply"><option value="sf">Stockfish best</option><option value="db">Best score</option><option value="pop">Most played</option></select></label><label>Answers per variation<input id="na" type="number" value="3" min="1" max="6"></label><label>Opponent variations<input id="nv" type="number" value="5" min="1" max="30"></label><label>Lines per variation<input id="nl" type="number" value="5" min="1" max="20"></label><label>Line length (moves)<input id="len" type="number" value="12" min="4" max="30"></label><label>Stockfish ms per move<input id="ms" type="number" value="500" step="100"></label><label>Lichess ratings<input id="rat" value="1600,1800,2000,2200"></label><label>Lichess token<input id="tok" type="password" autocomplete="off"></label></div>
 <p style="font-size:12px;margin-bottom:10px">Databases need a free token from lichess.org/account/oauth/token. It stays in this browser.</p><button>Done</button></form></dialog>
 <dialog id="pgnbox"><form method="dialog"><h2>PGN</h2><textarea id="out" readonly placeholder="Build a masterclass to see your PGN here"></textarea><button>Close</button></form></dialog>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
@@ -110,43 +110,49 @@ async function engine(fen,n){
     sf.postMessage('setoption name MultiPV value '+n);sf.postMessage('position fen '+fen);sf.postMessage('go movetime '+$('ms').value)})}
 const cache={};
 async function db(fen,src){
-  let q=`https://explorer.lichess.org/${src}?fen=${encodeURIComponent(fen)}&moves=6&topGames=0`;
+  let q=`https://explorer.lichess.org/${src}?fen=${encodeURIComponent(fen)}&moves=12&topGames=0`;
   if(src=='lichess')q+=`&recentGames=0&speeds=blitz,rapid,classical&ratings=${$('rat').value}`;
   if(cache[q])return cache[q];
   let r=await fetch(q,{headers:{Authorization:'Bearer '+$('tok').value.trim()}});
   if(r.status==429){$('status').textContent='Lichess rate limit: waiting 60 s…';await new Promise(f=>setTimeout(f,61000));return db(fen,src)}
   if(!r.ok)throw Error(r.status==401?'Lichess rejected the token.':'Lichess error '+r.status);
   let d=await r.json(),sum=m=>m.white+m.draws+m.black;
-  return cache[q]={total:sum(d),moves:d.moves.map(m=>({san:m.san,share:sum(m)/(sum(d)||1)}))}}
+  return cache[q]={total:sum(d),moves:d.moves.map(m=>({san:m.san,share:sum(m)/(sum(d)||1),w:m.white,d:m.draws,b:m.black,n:sum(m)}))}}
 function apply(c,m){return m.san?c.move(m.san,{sloppy:true}):c.move({from:m.uci.slice(0,2),to:m.uci.slice(2,4),promotion:m.uci[4]})}
 const after=ms=>{let c=new Chess();ms.forEach(m=>c.move(m,{sloppy:true}));return c};
+const bare=s=>s.replace(/[+#!?]/g,''),exact=ms=>(eco[key(after(ms).fen())]||{}).name;
+const hasTok=()=>$('tok').value.trim(),dbSrc=()=>$('src').value=='masters'?'masters':'lichess';
+function best(opts){const me=$('color').value,sc=o=>((me=='w'?o.w:o.b)+o.d/2+25)/(o.n+50),ok=opts.filter(o=>o.share>=.05&&o.n>=20),l=ok.length?ok:opts.slice(0,1);
+  return $('reply').value=='db'?l.slice().sort((a,b)=>sc(b)-sc(a)):l}
+function ecoNext(ms){let k={};Object.values(eco).forEach(o=>{let m=sans(o.moves).map(bare);
+    if(m.length>ms.length&&ms.every((x,i)=>bare(x)==m[i]))k[m[ms.length]]=(k[m[ms.length]]||0)+1});
+  return Object.keys(k).sort((a,b)=>k[b]-k[a])}
 async function variations(base){
-  let here=eco[key(game.fen())],root=here?here.name:'',groups={};
-  Object.values(eco).forEach(o=>{let m=sans(o.moves);
-    if(m.length<=base.length||base.some((x,i)=>x!=m[i])||/\(i\)$/.test(o.name))return;
-    let rest=o.name.startsWith(root)?o.name.slice(root.length).replace(/^[:,]\s*/,''):o.name.split(': ')[1]||o.name;
-    let k=rest.split(',')[0];if(!k)return;let g=groups[k]||(groups[k]={name:o.name.startsWith(root)&&root?root+': '+k:o.name,moves:m,count:0});
-    g.count++;if(m.length<g.moves.length)g.moves=m});
-  let list=Object.values(groups).sort((a,b)=>b.count-a.count),src=$('src').value;
-  if(src!='sf'){list=list.slice(0,Math.max(25,+$('nv').value));
-    for(let g of list){$('status').textContent='Ranking '+g.name;g.pop=(await db(after(g.moves).fen(),src)).total}
-    list.sort((a,b)=>b.pop-a.pop)}
-  if(!list.length)list=[{name:root||'Your line',moves:base}];
-  return list.slice(0,+$('nv').value)}
-async function lines(v){
-  let max=$('len').value*2,n=+$('nl').value,src=$('src').value,me=$('color').value,q=[{m:v.moves.slice(0,max),p:1}],done=[];
+  let ms=[...base],c=after(ms);
+  if(c.turn()==$('color').value)ms.push(apply(c,(await engine(c.fen(),1))[0]).san);
+  let next=hasTok()?(await db(c.fen(),dbSrc())).moves.map(m=>m.san):ecoNext(ms);
+  return next.slice(0,+$('nv').value).map(m=>({moves:[...ms,m],name:exact([...ms,m])||`${$('name').textContent.replace(/^ECO \w+: /,'')} with ${m}`}))}
+async function grow(seed,n){
+  let max=Math.max($('len').value*2,seed.length),src=$('src').value,me=$('color').value,q=[{m:seed,p:1}],done=[];
   while(q.length){q.sort((a,b)=>b.p-a.p);let line=q.shift(),c=after(line.m);
     while(line.m.length<max&&!c.game_over()){
       let mine=c.turn()==me,opts=[],room=n-q.length-done.length;
-      if(mine&&($('reply').value=='sf'||src=='sf'))opts=await engine(c.fen(),1);
+      if(mine){if(src!='sf'&&$('reply').value!='sf')opts=best((await db(c.fen(),src)).moves)}
       else if(src!='sf')opts=(await db(c.fen(),src)).moves;
+      else opts=await engine(c.fen(),Math.max(1,Math.min(4,room)));
       if(!opts.length)opts=await engine(c.fen(),1);
-      else if(!mine&&src=='sf'){}
-      if(!mine&&src=='sf')opts=await engine(c.fen(),Math.max(1,Math.min(4,room)));
-      if(!mine)opts.slice(1).filter(o=>o.share>=.03).slice(0,room-1).forEach(o=>{let d=after(line.m),r=apply(d,o);if(r)q.push({m:[...line.m,r.san],p:line.p*o.share})});
-      let r=apply(c,opts[0]);if(!r)break;line.m.push(r.san);if(!mine)line.p*=opts[0].share||1}
+      if(!mine)opts.slice(1).filter(o=>o.share>=.03).slice(0,Math.max(0,room-1)).forEach(o=>{let d=after(line.m),r=apply(d,o);if(r)q.push({m:[...line.m,r.san],p:line.p*o.share})});
+      let r=opts[0]&&apply(c,opts[0]);if(!r)break;line.m.push(r.san);if(!mine)line.p*=opts[0].share||1}
     done.push(line)}
   return done}
+async function lines(v){
+  let fen=after(v.moves).fen(),n=+$('nl').value,k=Math.max(1,Math.min(+$('na').value,n)),opts=[],all=[];
+  if(hasTok())opts=best((await db(fen,dbSrc())).moves).slice(0,k);
+  if(!opts.length)opts=await engine(fen,k);
+  for(let[i,o]of opts.entries()){let r=apply(after(v.moves),o);if(!r)continue;
+    let seed=[...v.moves,r.san],answer=exact(seed);
+    (await grow(seed,Math.floor(n/opts.length)+(i<n%opts.length?1:0))).forEach(l=>all.push({m:l.m,answer:answer&&answer!=v.name?`${r.san} (${answer})`:r.san}))}
+  return all}
 $('go').onclick=async()=>{
   if(busy)return;const base=game.history();
   if(!base.length)return $('status').textContent='Play at least one move first.';
@@ -155,8 +161,8 @@ $('go').onclick=async()=>{
   try{$('status').textContent='Loading ECO data…';await loadEco();label();
     let vs=await variations(base),total=0;
     for(let[i,v]of vs.entries()){let ls=await lines(v);
-      ls.forEach((l,j)=>{$('out').value+=`[Event "${v.name.replace(/"/g,"'")} - line ${j+1}"]\n[Result "*"]\n\n{ ${v.name} }\n${after(l.m).pgn().replace(/\[.*\]\s*/g,'')} *\n\n`;total++});
-      $('status').textContent=`${i+1}/${vs.length} variations, ${total} lines`}
+      ls.forEach((l,j)=>{$('out').value+=`[Event "${v.name.replace(/"/g,"'")} - ${l.answer.replace(/"/g,"'")} - line ${j+1}"]\n[Result "*"]\n\n{ ${v.name}, answered with ${l.answer} }\n${after(l.m).pgn().replace(/\[.*\]\s*/g,'')} *\n\n`;total++});
+      $('status').textContent=`${i+1}/${vs.length} variations, ${total} lines`+(hasTok()?'':' (not ranked by popularity: no token)')}
   }catch(e){$('status').textContent=e.message}
   busy=false;$('go').disabled=false};
 $('copy').onclick=()=>navigator.clipboard.writeText($('out').value).then(()=>$('status').textContent='PGN copied.',()=>{$('pgnbox').showModal();$('out').select();document.execCommand('copy')});

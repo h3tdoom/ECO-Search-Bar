@@ -100,17 +100,18 @@ function label(){
   while(!(o=eco[key(c.fen())])&&c.undo());
   $('name').textContent=o?`ECO ${o.eco}: ${o.name}`:'No named opening for these moves.'}
 const sans=s=>s.replace(/\d+\.+/g,' ').trim().split(/\s+/);
-let sf;
-const evals={};let pause=0;
+let sf,curName='';
+const evals={};let pause=0,seen=0;
 async function cloud(fen){
   if(Date.now()<pause)return null;
-  try{let r=await fetch('https://lichess.org/api/cloud-eval?fen='+encodeURIComponent(fen));
+  try{let r=await fetch('https://lichess.org/api/cloud-eval?fen='+encodeURIComponent(fen),{signal:AbortSignal.timeout(4000)});
     if(r.status==429)pause=Date.now()+60000;if(!r.ok)return null;
     let d=await r.json();if(d.depth<20)return null;let u=d.pvs[0].moves.split(' ')[0],p=new Chess(fen).get(u.slice(0,2));
     if(p&&p.type=='k')u={e1h1:'e1g1',e1a1:'e1c1',e8h8:'e8g8',e8a8:'e8c8'}[u]||u;
     return[{uci:u,share:1}]}catch(e){return null}}
 async function engine(fen,n){
   const id=fen+n+$('ms').value;if(evals[id])return evals[id];
+  if(busy)$('status').textContent=`${curName} · analyzing position ${++seen}`;
   if(n==1){const hit=await cloud(fen);if(hit)return evals[id]=hit}
   try{return evals[id]=await ask(fen,n)}catch(e){if(sf)sf.terminate();sf=null;return evals[id]=await ask(fen,n)}}
 function ask(fen,n){
@@ -172,7 +173,7 @@ $('go').onclick=async()=>{
   try{$('status').textContent='Loading ECO data…';await loadEco();label();
     let vs=await variations(base),total=0;
     let failed=[];
-    for(let[i,v]of vs.entries()){$('go').textContent=`Building ${i+1} of ${vs.length}…`;$('status').textContent=v.name;
+    for(let[i,v]of vs.entries()){$('go').textContent=`Building ${i+1} of ${vs.length}…`;curName=v.name;seen=0;$('status').textContent=v.name;
       let ls;try{ls=await lines(v)}catch(e){failed.push(v.name+': '+e.message);continue}
       ls.forEach((l,j)=>{$('out').value+=`[Event "${v.name.replace(/"/g,"'")} - ${l.answer.replace(/"/g,"'")} - line ${j+1}"]\n[Result "*"]\n\n{ ${v.name}, answered with ${l.answer} }\n${after(l.m).pgn().replace(/\[.*\]\s*/g,'')} *\n\n`;total++});
     }

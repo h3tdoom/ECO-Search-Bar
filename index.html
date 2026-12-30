@@ -150,8 +150,8 @@ async function grow(seed,n){
       if(mine){if(src!='sf'&&$('reply').value!='sf')opts=best((await db(c.fen(),src)).moves)}
       else if(src!='sf')opts=(await db(c.fen(),src)).moves;
       else opts=await engine(c.fen(),Math.max(1,Math.min(4,room)));
-      if(!opts.length)opts=await engine(c.fen(),1).catch(e=>{if(src=='sf')throw e;$('status').textContent=e.message;return[]});
-      if(!mine)opts.slice(1).filter(o=>o.share>=.03).slice(0,Math.max(0,room-1)).forEach(o=>{let d=after(line.m),r=apply(d,o);if(r)q.push({m:[...line.m,r.san],p:line.p*o.share})});
+      if(!opts.length)opts=await engine(c.fen(),mine?1:Math.max(1,Math.min(4,room))).catch(e=>{if(src=='sf')throw e;$('status').textContent=e.message;return[]});
+      if(!mine)opts.slice(1).filter(o=>o.share>0).slice(0,Math.max(0,room-1)).forEach(o=>{let d=after(line.m),r=apply(d,o);if(r)q.push({m:[...line.m,r.san],p:line.p*o.share})});
       let r=opts[0]&&apply(c,opts[0]);if(!r)break;line.m.push(r.san);if(!mine)line.p*=opts[0].share||1}
     done.push(line)}
   return done}
@@ -168,14 +168,17 @@ $('go').onclick=async()=>{
   if(!base.length)return $('status').textContent='Play at least one move first.';
   await bookReady;
   if($('src').value!='sf'&&!hasBook())return $('status').textContent='No opening book found. Run the workflow, or choose Stockfish.';
-  busy=true;$('go').disabled=true;$('out').value='';
+  busy=true;$('go').disabled=$('copy').disabled=$('save').disabled=true;$('out').value='';
   try{$('status').textContent='Loading ECO data…';await loadEco();label();
     let vs=await variations(base),total=0;
-    for(let[i,v]of vs.entries()){let ls=await lines(v);
+    let failed=[];
+    for(let[i,v]of vs.entries()){$('go').textContent=`Building ${i+1} of ${vs.length}…`;$('status').textContent=v.name;
+      let ls;try{ls=await lines(v)}catch(e){failed.push(v.name+': '+e.message);continue}
       ls.forEach((l,j)=>{$('out').value+=`[Event "${v.name.replace(/"/g,"'")} - ${l.answer.replace(/"/g,"'")} - line ${j+1}"]\n[Result "*"]\n\n{ ${v.name}, answered with ${l.answer} }\n${after(l.m).pgn().replace(/\[.*\]\s*/g,'')} *\n\n`;total++});
-      $('status').textContent=`${i+1}/${vs.length} variations, ${total} lines`+(hasBook()?'':' (not ranked by popularity: no opening book)')}
+    }
+    $('status').textContent=`Done: ${vs.length-failed.length} of ${vs.length} variations, ${total} lines`+(failed.length?'. Failed: '+failed.join('; '):'');
   }catch(e){$('status').textContent=e.message}
-  busy=false;$('go').disabled=false};
+  busy=false;$('go').disabled=$('copy').disabled=$('save').disabled=false;$('go').textContent='Build masterclass'};
 $('copy').onclick=()=>navigator.clipboard.writeText($('out').value).then(()=>$('status').textContent='PGN copied.',()=>{$('pgnbox').showModal();$('out').select();document.execCommand('copy')});
 $('save').onclick=()=>{let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([$('out').value]));a.download='masterclass.pgn';a.click()};
 try{localStorage.removeItem('tok')}catch(e){}

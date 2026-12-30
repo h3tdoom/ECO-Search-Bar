@@ -102,9 +102,12 @@ function label(){
 const sans=s=>s.replace(/\d+\.+/g,' ').trim().split(/\s+/);
 let sf;
 async function engine(fen,n){
+  try{return await ask(fen,n)}catch(e){sf.terminate();sf=null;return ask(fen,n)}}
+function ask(fen,n){
   if(!sf){let js=`importScripts('https://cdnjs.cloudflare.com/ajax/libs/stockfish.js/10.0.2/stockfish.js')`;
     sf=new Worker(URL.createObjectURL(new Blob([js],{type:'text/javascript'})))}
-  return new Promise((ok,no)=>{let best=[],t=setTimeout(()=>no(Error('Stockfish did not respond.')),30000);
+  return new Promise((ok,no)=>{let best=[],t=setTimeout(()=>no(Error('Stockfish did not respond. Keep the screen on and try again.')),60000);
+    sf.onerror=e=>{clearTimeout(t);no(Error('Stockfish could not load: '+(e.message||'unknown error')))};
     sf.onmessage=e=>{let l=String(e.data),m=l.match(/ multipv (\d+) .* pv (\S+)/);if(m)best[m[1]-1]=m[2];
       if(l.startsWith('bestmove')){clearTimeout(t);ok((n>1?best:[l.split(' ')[1]]).filter(Boolean).map((u,i)=>({uci:u,share:1/(i+2)})))}};
     sf.postMessage('setoption name MultiPV value '+n);sf.postMessage('position fen '+fen);sf.postMessage('go movetime '+$('ms').value)})}
@@ -137,7 +140,7 @@ async function grow(seed,n){
       if(mine){if(src!='sf'&&$('reply').value!='sf')opts=best((await db(c.fen(),src)).moves)}
       else if(src!='sf')opts=(await db(c.fen(),src)).moves;
       else opts=await engine(c.fen(),Math.max(1,Math.min(4,room)));
-      if(!opts.length)opts=await engine(c.fen(),1);
+      if(!opts.length)opts=await engine(c.fen(),1).catch(e=>{if(src=='sf')throw e;$('status').textContent=e.message;return[]});
       if(!mine)opts.slice(1).filter(o=>o.share>=.03).slice(0,Math.max(0,room-1)).forEach(o=>{let d=after(line.m),r=apply(d,o);if(r)q.push({m:[...line.m,r.san],p:line.p*o.share})});
       let r=opts[0]&&apply(c,opts[0]);if(!r)break;line.m.push(r.san);if(!mine)line.p*=opts[0].share||1}
     done.push(line)}
